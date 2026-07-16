@@ -1,0 +1,13 @@
+# Segredos — NUNCA versionar
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Docker/IDE
+.DS_Store

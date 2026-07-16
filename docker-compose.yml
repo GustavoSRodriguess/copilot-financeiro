@@ -1,0 +1,70 @@
+services:
+  backend:
+    build: ./backend          # constrói usando o Dockerfile da pasta backend/
+    ports:
+      - "127.0.0.1:8000:8000" # disponível somente no host local
+    volumes:
+      - ./backend:/app        # MONTA teu código no container -> é isso que faz o hot reload funcionar
+    environment:
+      # String de conexão. Repara no host "db": NÃO é localhost!
+      # Dentro da rede do Docker, cada serviço é alcançável pelo seu nome.
+      # Anatomia: dialeto+driver://usuario:senha@host:porta/nome_do_banco
+      DATABASE_URL: "postgresql+psycopg://copiloto:copiloto@db:5432/copiloto"
+      # Ollama fala o MESMO protocolo da OpenAI, no endpoint /v1.
+      # Então reaproveitamos o SDK da openai, só apontando pra outro host.
+      OPENAI_BASE_URL: "http://ollama:11434/v1"   # serviço "ollama" na rede docker
+      OPENAI_API_KEY: "ollama"                    # Ollama ignora, mas o SDK exige algo
+      LLM_MODEL: "${LLM_MODEL:-qwen2.5:0.5b}"     # 0.5B reduz RAM e tempo de inferência
+      LLM_TIMEOUT_SECONDS: "${LLM_TIMEOUT_SECONDS:-180}"
+      ASSISTANT_MAX_TRANSACTIONS: "${ASSISTANT_MAX_TRANSACTIONS:-100}"
+      SQL_ECHO: "${SQL_ECHO:-false}"
+    depends_on:
+      db:
+        condition: service_healthy   # só sobe o backend depois que o banco passar no healthcheck
+      ollama-init:
+        condition: service_completed_successfully
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: copiloto
+      POSTGRES_PASSWORD: copiloto
+      POSTGRES_DB: copiloto
+    ports:
+      - "127.0.0.1:5432:5432" # não expõe o banco para a rede local
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # persiste os dados entre restarts (volume nomeado)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copiloto"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    cpus: "${OLLAMA_CPUS:-2.0}"
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    ports:
+      - "127.0.0.1:11434:11434"       # API acessível apenas pelo host local
+    volumes:
+      - ollama_models:/root/.ollama   # persiste os modelos baixados (senão baixa toda vez)
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      OLLAMA_HOST: "http://ollama:11434"
+      LLM_MODEL: "${LLM_MODEL:-qwen2.5:0.5b}"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until ollama list >/dev/null 2>&1; do sleep 1; done
+        ollama pull "$${LLM_MODEL}"
+
+volumes:
+  pgdata:                     # declara o volume nomeado usado acima
+  ollama_models:              # volume pros modelos do Ollama

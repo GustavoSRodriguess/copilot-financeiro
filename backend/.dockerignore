@@ -1,0 +1,6 @@
+# Não copiar lixo/local pro contexto de build do Docker
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.git
